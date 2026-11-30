@@ -11,9 +11,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from glucolit.config import get_settings
+from glucolit.db.chunks import ChunkRepository
 from glucolit.db.llm_calls import LLMCallRepository
 from glucolit.db.models import Document, IngestItem
 from glucolit.db.session import AsyncSessionLocal, engine
+from glucolit.ingest.chunk import chunk_pages
 from glucolit.ingest.fetch import (
     CONTACT,
     DELAY,
@@ -90,7 +92,7 @@ def save_metadata(document: Document, metadata: dict, version: str) -> None:
 
 
 async def process_ingest_item(ctx: dict, item_id: int, gateway) -> None:
-    """Download, parse, store, and extract metadata for one source item."""
+    """Download, parse, chunk, store, and extract metadata for one source."""
     async with AsyncSessionLocal() as session:
         item = await session.get(IngestItem, item_id)
 
@@ -136,6 +138,7 @@ async def process_ingest_item(ctx: dict, item_id: int, gateway) -> None:
         pmcid = get_pmcid(source.url)
         external_id = f"parsed:{pmcid}"
 
+        # Store the parsed document first.
         async with AsyncSessionLocal() as session:
             await store_parsed(
                 session,
@@ -149,6 +152,41 @@ async def process_ingest_item(ctx: dict, item_id: int, gateway) -> None:
             )
             await session.commit()
 
+        # Create chunks before metadata extraction.
+        settings = get_settings()
+
+        async with AsyncSessionLocal() as session:
+            result = await session.execute(
+                select(Document).where(Document.external_id == external_id)
+            )
+            document = result.scalar_one()
+
+            repository = ChunkRepository(session)
+
+            if not await repository.exists(document.id, settings.chunk_strategy):
+                pages = await repository.pages(document.id)
+
+                pieces = chunk_pages(
+                    pages,
+                    strategy=settings.chunk_strategy,
+                    max_tokens=settings.chunk_tokens,
+                    overlap=settings.chunk_overlap,
+                )
+
+                count = await repository.replace(
+                    document,
+                    settings.chunk_strategy,
+                    pieces,
+                )
+
+                log.info(
+                    "Created %s %s chunks for document %s",
+                    count,
+                    settings.chunk_strategy,
+                    document.id,
+                )
+
+        # Extract metadata.
         version = latest(PROMPTS_DIR, "extract")
         prompt = read_prompt(PROMPTS_DIR, version)
 
@@ -161,6 +199,7 @@ async def process_ingest_item(ctx: dict, item_id: int, gateway) -> None:
             document = result.scalar_one()
 
             text = article_text(document)
+            extraction_succeeded = False
 
             if text.strip():
                 metadata, _ = await extract_metadata(
@@ -171,6 +210,7 @@ async def process_ingest_item(ctx: dict, item_id: int, gateway) -> None:
                     pmcid,
                 )
                 save_metadata(document, metadata.model_dump(), version)
+                extraction_succeeded = True
             else:
                 existing = dict(document.metadata_ or {})
                 existing["extraction_status"] = "skipped_empty_text"
@@ -178,6 +218,12 @@ async def process_ingest_item(ctx: dict, item_id: int, gateway) -> None:
 
             await session.commit()
 
+            # Refresh chunk metadata after successful extraction.
+            if extraction_succeeded:
+                repository = ChunkRepository(session)
+                await repository.refresh_metadata(document)
+
+        # Mark the ingestion item as completed.
         async with AsyncSessionLocal() as session:
             item = await session.get(IngestItem, item_id)
 
