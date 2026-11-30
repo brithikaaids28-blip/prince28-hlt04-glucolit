@@ -18,7 +18,11 @@ from urllib.parse import urlparse
 import httpx
 from protego import Protego
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = next(
+    parent
+    for parent in Path(__file__).resolve().parents
+    if (parent / "data" / "sources.csv").is_file()
+)
 DATA = ROOT / "data"
 RAW = DATA / "raw"
 SOURCES = DATA / "sources.csv"

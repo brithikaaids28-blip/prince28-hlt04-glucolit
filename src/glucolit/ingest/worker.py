@@ -89,10 +89,8 @@ def save_metadata(document: Document, metadata: dict, version: str) -> None:
     document.metadata_ = existing
 
 
-async def process_ingest_item(ctx: dict, item_id: int) -> None:
+async def process_ingest_item(ctx: dict, item_id: int, gateway) -> None:
     """Download, parse, store, and extract metadata for one source item."""
-    settings = get_settings()
-
     async with AsyncSessionLocal() as session:
         item = await session.get(IngestItem, item_id)
 
@@ -153,13 +151,6 @@ async def process_ingest_item(ctx: dict, item_id: int) -> None:
 
         version = latest(PROMPTS_DIR, "extract")
         prompt = read_prompt(PROMPTS_DIR, version)
-
-        base_gateway = build_gateway(settings, recorder=record_usage)
-
-        if not base_gateway.providers:
-            raise RuntimeError("No LLM providers are configured")
-
-        gateway = RateLimitedGateway(base_gateway, settings.ingest_rpm)
 
         async with AsyncSessionLocal() as session:
             result = await session.execute(
@@ -250,8 +241,20 @@ async def process_ingest_job(ctx: dict, job_id: str) -> None:
         )
         item_ids = [item.id for item in result.scalars().all()]
 
+    if not item_ids:
+        log.info("Ingestion job %s has no unfinished items", job_id)
+        return
+
+    settings = get_settings()
+    base_gateway = build_gateway(settings, recorder=record_usage)
+
+    if not base_gateway.providers:
+        raise RuntimeError("No LLM providers are configured")
+
+    gateway = RateLimitedGateway(base_gateway, settings.ingest_rpm)
+
     for item_id in item_ids:
-        await process_ingest_item(ctx, item_id)
+        await process_ingest_item(ctx, item_id, gateway)
 
     log.info("Ingestion job %s completed", job_id)
 

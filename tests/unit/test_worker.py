@@ -158,7 +158,7 @@ async def test_worker_retries_after_temporary_download_failure(tmp_path, monkeyp
     }
 
     with pytest.raises(Retry):
-        await worker.process_ingest_item(ctx, 1)
+        await worker.process_ingest_item(ctx, 1, object())
 
     assert download_mock.await_count == 1
     assert item.status == "failed"
@@ -193,14 +193,39 @@ async def test_worker_reprocesses_interrupted_processing_item(monkeypatch):
             assert "done" in statement.compile().params.values()
             return FakeResult()
 
-    process_mock = AsyncMock()
+    settings = SimpleNamespace(ingest_rpm=12)
+    base_gateway = SimpleNamespace(providers=[object()])
+
     monkeypatch.setattr(
         worker,
         "AsyncSessionLocal",
         lambda: FakeSession(),
     )
-    monkeypatch.setattr(worker, "process_ingest_item", process_mock)
+    monkeypatch.setattr(
+        worker,
+        "get_settings",
+        lambda: settings,
+    )
+    monkeypatch.setattr(
+        worker,
+        "build_gateway",
+        lambda settings, recorder: base_gateway,
+    )
+
+    process_mock = AsyncMock()
+    monkeypatch.setattr(
+        worker,
+        "process_ingest_item",
+        process_mock,
+    )
 
     await process_ingest_job({}, "test-job")
 
-    process_mock.assert_awaited_once_with({}, 42)
+    process_mock.assert_awaited_once()
+
+    args, kwargs = process_mock.await_args
+
+    assert args[0] == {}
+    assert args[1] == 42
+    assert isinstance(args[2], worker.RateLimitedGateway)
+    assert args[2].gateway is base_gateway

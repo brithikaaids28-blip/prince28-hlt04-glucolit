@@ -553,52 +553,67 @@ I learned how to use versioned prompts, validate LLM-generated JSON using Pydant
 - Added admin-token-protected ingestion API endpoints:
   - `POST /v1/ingest`
   - `GET /v1/ingest/{job_id}`
-- Added unit tests for ingestion API, queue, storage and worker behavior.
+- Added retry endpoint support for copying both failed and queued items into a new job.
+- Added LLM request rate limiting to the ingestion worker.
+- Configured sequential job processing with `max_jobs = 1`.
 
-### Real ingestion test
+### Real ingestion and retry results
+
+**Original successful job**
 - Job ID: `917e883254ec40b6ab3fc14572131aa0`
-- Documents requested: 10
-- Documents completed: 10
-- Documents failed: 0
-- Total extracted pages: 136
-- Final job status: `completed`
-- Existing database records were preserved.
+- Requested: 10 items
+- Completed: 10
+- Failed: 0
 
-### Worker recovery test
-- Unit test for reprocessing interrupted items: Passed.
-- Live worker crash/restart recovery test: Not performed.
-- Recovery logic was verified through the unit test.
+**Retry job 1**
+- Job ID: `f1c6e1e3b7444c57adbb6ba3960e53a9`
+- Requested: 2 items
+- Completed: 2
+- Failed: 0
+
+**Retry job 2**
+- Job ID: `1ba0d52bbe8e4fe3840a7b43cf372d7d`
+- Requested: 10 items
+- Completed: 10
+- Failed: 0
+
+- Total items completed across the two retry jobs: 12.
+- All 12 retry items reached `done`.
+- The original jobs retain their historical failed/queued statuses because retries create separate jobs.
+
+### Worker reliability and recovery
+- Added a 30-second ARQ retry delay for temporary ingestion failures.
+- Added a 60-second wait for HTTP 429 responses when no Retry-After value is provided by the LLM gateway.
+- Added rate limiting through `RateLimitedGateway`, configured using `ingest_rpm`.
+- Worker selects unfinished items, including items left in `processing`, so interrupted work can be attempted again.
+- Unit test for interrupted-item recovery: Passed.
+- Worker was stopped during container replacement and subsequently restarted successfully.
+- Live interruption during an actively processing item was not independently tested.
 
 ### Docker Compose verification
-- Docker Compose configuration validation: Passed.
-- Worker image build: Passed.
-- Database migration: Exited with code 0.
+- API: Healthy.
 - PostgreSQL: Healthy.
-- Redis: Healthy.
-- Worker container: Up.
-- Worker logs confirmed `process_ingest_job` registration and successful startup.
-- Worker startup command uses `arq glucolit.ingest.worker.WorkerSettings`.
+- Redis: Running.
+- Migration container: Exited with code 0.
+- Worker: Successfully restarted and verified running.
+- Worker logs confirmed registration of `process_ingest_job` and successful startup.
 
 ### Testing and quality
-- Full test suite: 141 passed.
+- Worker unit tests: 11 passed.
+- Full unit test suite: 142 passed, 0 failed.
 - Ruff lint: Passed.
-- Ruff formatting: Passed.
-- Ingestion API tests: 15 passed.
-- Queue and storage tests: 5 passed.
-- Worker tests: 11 passed.
+- Ruff formatting: 96 files already formatted.
 
 ### Provider issues
-- Gemini returned HTTP 403 because billing was not enabled.
-- Groq handled fallback requests.
-- Groq occasionally returned HTTP 429 due to rate limits.
-- Retried ingestion items completed successfully.
+- Gemini returned HTTP 403 because billing was not enabled for the project.
+- Groq handled fallback requests successfully.
+- Groq occasionally returned HTTP 429 due to token-per-minute limits.
+- The worker retried after rate-limit failures and completed the affected retry jobs.
 
-### Notes
-- FastAPI and the ARQ worker run as separate processes.
-- Redis and PostgreSQL run through Docker Compose.
-- The real 10-document ingestion job completed successfully.
-- Docker Compose worker startup was verified independently.
-- Live crash/restart recovery remains unverified.
+### Important database distinction
+- Local `uv run` commands use the database configured in `.env` (Neon).
+- Docker Compose API and worker use the local PostgreSQL container.
+- Job results recorded in this section were checked inside the Docker Compose environment.
 
 ### One thing learned
-I learned how to process article ingestion asynchronously using ARQ and Redis, track job status in PostgreSQL, retry interrupted work, and run the worker as a Docker Compose service.
+I learned how to process ingestion jobs asynchronously using ARQ and Redis, track job and item status in PostgreSQL, retry failed work, limit LLM request frequency, and restart the worker independently of the API.

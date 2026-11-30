@@ -74,6 +74,17 @@ async def test_a_429_is_retried_after_waiting_at_least_retry_after():
     assert primary.calls == 2 and h.slept[0] >= 3
 
 
+async def test_a_429_without_retry_after_waits_60_seconds():
+    primary = FakeLLM("gemini", script=[busy(), "Recovered."])
+    h = Harness(primary)
+
+    result = await h.gateway.generate(ASK)
+
+    assert result.text == "Recovered."
+    assert primary.calls == 2
+    assert h.slept == [60.0]
+
+
 async def test_falls_back_when_the_primary_keeps_failing():
     primary = FakeLLM("gemini", script=[busy(), busy()])
     backup = FakeLLM("groq", script=["Hi."])

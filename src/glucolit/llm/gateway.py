@@ -468,7 +468,12 @@ class LLMGateway:
                     if not exc.retryable or attempt == 1:
                         break
 
-                    delay = exc.retry_after or random.uniform(0.5, 1.5)
+                    if exc.retry_after is not None:
+                        delay = exc.retry_after
+                    elif "HTTP 429" in str(exc):
+                        delay = 60.0
+                    else:
+                        delay = random.uniform(0.5, 1.5)
                     await self.sleep(delay)
 
                 except Exception as exc:

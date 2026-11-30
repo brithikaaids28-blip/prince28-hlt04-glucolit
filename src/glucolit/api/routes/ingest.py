@@ -173,7 +173,7 @@ async def retry_failed_items(
     session: Annotated[AsyncSession, Depends(get_session)],
     admin_token: Annotated[str, Header(alias="X-Admin-Token")] = "",
 ):
-    """Create a separate job containing copies of failed source records."""
+    """Create a separate job containing copies of failed and queued source records."""
     verify_admin(admin_token)
 
     original_job = await session.get(IngestJob, job_id)
@@ -188,18 +188,18 @@ async def retry_failed_items(
         select(IngestItem)
         .where(
             IngestItem.job_id == job_id,
-            IngestItem.status == "failed",
+            IngestItem.status.in_(["failed", "queued"]),
         )
         .order_by(IngestItem.id)
     )
 
-    failed_items = result.scalars().all()
-    records = [dict(item.record) for item in failed_items]
+    unfinished_items = result.scalars().all()
+    records = [dict(item.record) for item in unfinished_items]
 
     if not records:
         raise HTTPException(
             status_code=409,
-            detail="This job has no failed items to retry",
+            detail="This job has no failed or queued items to retry",
         )
 
     return await submit_job(session, records)

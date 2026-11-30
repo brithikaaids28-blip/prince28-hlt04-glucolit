@@ -3,7 +3,11 @@
 import re
 from pathlib import Path
 
-PROMPTS_DIR = Path(__file__).resolve().parents[3] / "prompts"
+PROMPTS_DIR = next(
+    parent / "prompts"
+    for parent in Path(__file__).resolve().parents
+    if (parent / "prompts" / "extract_v1.md").is_file()
+)
 
 
 def versions(directory: Path, task: str) -> list[str]:
