@@ -617,3 +617,80 @@ I learned how to use versioned prompts, validate LLM-generated JSON using Pydant
 
 ### One thing learned
 I learned how to process ingestion jobs asynchronously using ARQ and Redis, track job and item status in PostgreSQL, retry failed work, limit LLM request frequency, and restart the worker independently of the API.
+
+<!-- chunks:start -->
+
+## Day 11 - Chunking comparison
+
+Token limit: 400
+
+| Metric | Structure | Fixed |
+|---|---:|---:|
+| Documents | — | 491 |
+| Chunks | — | 14424 |
+| Parent chunks | — | 0 |
+| Total tokens | — | 5662942 |
+| Minimum tokens | — | 59 |
+| P10 tokens | — | 397 |
+| Median tokens | — | 399 |
+| P90 tokens | — | 399 |
+| Maximum tokens | — | 400 |
+| Tiny chunks (<20) | — | 0 |
+| Over limit | — | 0 |
+| Duplicate hashes | — | 0 |
+
+### Token-size histograms
+
+**Fixed**
+
+| Token range | Chunks |
+|---|---:|
+| 0-49 | 0 |
+| 50-99 | 54 |
+| 100-199 | 147 |
+| 200-299 | 138 |
+| 300-399 | 14,083 |
+| 400-599 | 2 |
+| 600-999 | 0 |
+| 1000+ | 0 |
+
+
+<!-- chunks:end -->
+## Day 11 — Chunking Strategy
+
+### Work completed
+- Added chunk database model and migration.
+- Implemented fixed-size and structure-aware chunking.
+- Added chunk storage and repository methods.
+- Chunked 491 documents using both strategies.
+- Generated chunk statistics and sample reports.
+- Compared structure and fixed chunks using an SGLT2 heart-failure research question.
+
+### Results
+
+| Metric | Structure | Fixed |
+|---|---:|---:|
+| Documents | 491 | 491 |
+| Child chunks | 17,113 | 14,424 |
+| Parent chunks | 5,013 | 0 |
+| Total tokens | 4,830,158 | 5,662,942 |
+
+### Strategy comparison
+- Structure retrieved 20 matching chunks.
+- Fixed retrieved 21 matching chunks.
+- Both retrieved the combined cardiovascular death or heart-failure hospitalization finding.
+- Fixed retrieved HR 0.77 (95% CI 0.70–0.83).
+- Structure preserved better heading and paragraph context.
+
+### Final decision
+Selected strategy: `structure`
+
+Structure chunking is preferred because medical research retrieval needs section headings and paragraph context.
+
+### Issues to investigate
+- 317 structure chunks exceed 400 tokens.
+- 9 structure chunks contain fewer than 20 tokens.
+- 21 duplicate hashes were reported.
+- Fixed chunks can start or end mid-sentence.
+
+Note: The 23% reduction refers to the combined cardiovascular death or heart-failure hospitalization outcome, not heart-failure hospitalization alone.
