@@ -1,19 +1,23 @@
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from glucolit.db.chunks import ChunkRepository
-from glucolit.db.models import Chunk, Document, IngestItem, IngestJob
+from glucolit.db.models import (
+    Chunk,
+    Document,
+    EmbeddingCache,
+    IngestItem,
+    IngestJob,
+)
 from glucolit.ingest import worker
+from glucolit.ingest.embed import FakeEmbedder
 from glucolit.ingest.parse import ParsedDoc, ParsedPage
 
 
 @pytest.mark.asyncio
-async def test_ingest_job_chunks_before_metadata_and_refreshes_chunks(
-    database_url, monkeypatch, tmp_path
-):
+async def test_ingest_job_chunks_embeds_and_refreshes_metadata(database_url, monkeypatch, tmp_path):
     engine = create_async_engine(database_url)
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
@@ -38,6 +42,8 @@ async def test_ingest_job_chunks_before_metadata_and_refreshes_chunks(
         raw_dir = tmp_path / "raw"
         manifest_path = tmp_path / "manifest.jsonl"
 
+        fake_embedder = FakeEmbedder(model="integration-fake", dims=64)
+
         monkeypatch.setattr(worker, "AsyncSessionLocal", session_factory)
         monkeypatch.setattr(worker, "RAW", raw_dir)
         monkeypatch.setattr(worker, "MANIFEST", manifest_path)
@@ -48,6 +54,8 @@ async def test_ingest_job_chunks_before_metadata_and_refreshes_chunks(
                 chunk_strategy="structure",
                 chunk_tokens=400,
                 chunk_overlap=60,
+                embed_batch=16,
+                embed_tpm=25000,
             ),
         )
         monkeypatch.setattr(worker, "get_pmcid", lambda url: "PMC1234567")
@@ -63,9 +71,9 @@ async def test_ingest_job_chunks_before_metadata_and_refreshes_chunks(
         monkeypatch.setattr(worker, "download_one", fake_download)
 
         long_text = (
-            "This diabetes research study examines clinical outcomes "
-            "among adults with type 2 diabetes. The researchers collected "
-            "patient information and evaluated treatment outcomes. "
+            "This diabetes research study examines clinical outcomes among adults "
+            "with type 2 diabetes. The researchers collected patient information "
+            "and evaluated treatment outcomes. "
         ) * 8
 
         parsed = ParsedDoc(
@@ -95,13 +103,14 @@ async def test_ingest_job_chunks_before_metadata_and_refreshes_chunks(
                 )
                 document = result.scalar_one()
 
-                ChunkRepository(session)
                 chunks = await session.execute(
                     select(Chunk).where(Chunk.document_id == document.id)
                 )
-
-                # Chunks must already exist before metadata extraction.
                 assert chunks.scalars().all()
+
+                # Embedding must happen before metadata extraction.
+                cached = await session.scalar(select(func.count()).select_from(EmbeddingCache))
+                assert cached > 0
 
             metadata = SimpleNamespace(
                 model_dump=lambda: {
@@ -111,19 +120,26 @@ async def test_ingest_job_chunks_before_metadata_and_refreshes_chunks(
             )
             return metadata, None
 
-        monkeypatch.setattr(worker, "extract_metadata", fake_extract_metadata)
+        monkeypatch.setattr(
+            worker,
+            "extract_metadata",
+            fake_extract_metadata,
+        )
 
         ctx = {
             "manifest": object(),
             "http_client": object(),
             "robots": object(),
             "host_gate": object(),
+            "embedder": fake_embedder,
+            "embed_pace": None,
         }
 
         await worker.process_ingest_item(ctx, item_id, object())
 
         async with session_factory() as session:
             item = await session.get(IngestItem, item_id)
+
             assert item.status == "done"
             assert item.attempts == 1
             assert item.pages == 2
@@ -142,6 +158,20 @@ async def test_ingest_job_chunks_before_metadata_and_refreshes_chunks(
             assert chunks
             assert all(chunk.metadata_["journal"] == "Integration Test Journal" for chunk in chunks)
             assert all(chunk.metadata_["study_type"] == "RCT" for chunk in chunks)
+
+            result = await session.execute(
+                select(EmbeddingCache).where(
+                    EmbeddingCache.model == "integration-fake",
+                    EmbeddingCache.dims == 64,
+                )
+            )
+            cached_vectors = result.scalars().all()
+
+            searchable_chunks = [chunk for chunk in chunks if chunk.kind != "parent"]
+
+            assert cached_vectors
+            assert len(cached_vectors) == len({chunk.sha256 for chunk in searchable_chunks})
+            assert fake_embedder.calls > 0
 
     finally:
         await engine.dispose()

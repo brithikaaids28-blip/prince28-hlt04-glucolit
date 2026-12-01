@@ -731,3 +731,35 @@ Structure chunking is preferred because medical research retrieval needs section
 - Fixed chunks can start or end mid-sentence.
 
 Note: The 23% reduction refers to the combined cardiovascular death or heart-failure hospitalization outcome, not heart-failure hospitalization alone.
+
+## D12 · Embedding models compared
+
+<!-- embeddings:start -->
+| Model @ size | Hit@5 | MRR | Vectors | MB | ms per question | Best score: answerable (median) | unanswerable (max) |
+|---|---|---|---|---|---|---|---|
+| local:BAAI/bge-small-en-v1.5 @ 384 | 33% | 0.26 | 17,113 | 26.3 | 19 | 0.84 | 0.88 |
+| local:BAAI/bge-small-en-v1.5 @ 256 | 33% | 0.26 | 17,113 | 17.5 | 18 | 0.85 | 0.89 |
+
+Rank of the first right chunk for every answerable question (- = not in the top 20):
+
+| # | Question | local:BAAI/bge-small-en-v1.5 @ 384 | local:BAAI/bge-small-en-v1.5 @ 256 |
+|---|---|---|---|
+| 1 | What do recent open-access meta-analyses say about SGLT2 inhibitors an | - | - |
+| 2 | Which studies report diabetes prevalence among adults in Tamil Nadu? | 1 | 1 |
+| 3 | Compare the evidence for DPP-4 inhibitors and sulfonylureas on hypogly | 3 | 3 |
+| 4 | What are the major risk factors associated with type 2 diabetes among  | 16 | 14 |
+| 5 | Which studies show the relationship between obesity and insulin resist | 7 | 8 |
+| 6 | What complications are commonly reported in patients with long-standin | - | - |
+<!-- embeddings:end -->
+### D12 · Embedding decision
+
+- Chosen embedding: `local:BAAI/bge-small-en-v1.5` at 256 dimensions.
+- Reason: Same Hit@5 (33%) and MRR (0.26) as 384 dimensions, with lower storage (17.5 MB vs 26.3 MB).
+- Q1 and Q10 did not retrieve the expected document in the top 20.
+- Q6 (unanswerable): highest similarity score was 0.685 at 384 dimensions and 0.710 at 256 dimensions.
+- Lowest top-1 score among answerable questions: Q8, 0.818 at 384 dimensions and 0.825 at 256 dimensions.
+- One issue: Hit@5 initially showed 0% because the evaluator did not check document IDs. Fixed by including `doc` in the matching fields in `evalset.py`.
+
+### One thing that went wrong today, and how I fixed it
+
+The first evaluation returned 0% Hit@5 because document IDs were missing from the evaluator's matching logic. I updated `compare_embeddings.py` and `evalset.py` to include document IDs, then reran the comparison successfully.

@@ -16,6 +16,13 @@ from glucolit.db.llm_calls import LLMCallRepository
 from glucolit.db.models import Document, IngestItem
 from glucolit.db.session import AsyncSessionLocal, engine
 from glucolit.ingest.chunk import chunk_pages
+from glucolit.ingest.embed import (
+    RETRYABLE,
+    EmbeddingError,
+    TokenPace,
+    build_embedder,
+    embed_chunks,
+)
 from glucolit.ingest.fetch import (
     CONTACT,
     DELAY,
@@ -42,6 +49,7 @@ log = logging.getLogger("glucolit.worker")
 MAX_ARTICLE_CHARS = 4000
 FIRST_PAGES = 2
 RETRY_DELAY_SECONDS = 30
+MAX_RETRY_DELAY_SECONDS = 60
 
 
 async def record_usage(row: dict) -> None:
@@ -91,8 +99,51 @@ def save_metadata(document: Document, metadata: dict, version: str) -> None:
     document.metadata_ = existing
 
 
+async def mark_item_failed(item_id: int, error: Exception) -> int:
+    """Mark an item failed and return its current attempt number."""
+    async with AsyncSessionLocal() as session:
+        item = await session.get(IngestItem, item_id)
+
+        if item is None:
+            return 1
+
+        item.status = "failed"
+        item.error = str(error)[:1000]
+        attempts = item.attempts or 1
+        await session.commit()
+
+    return attempts
+
+
+async def embed_document(ctx: dict, document_id: int, settings) -> None:
+    """Embed missing chunks belonging only to this document."""
+    embedder = ctx.get("embedder")
+
+    if embedder is None:
+        log.warning("Embedding skipped: no embedder is configured")
+        return
+
+    async with AsyncSessionLocal() as session:
+        counts = await embed_chunks(
+            session,
+            embedder,
+            settings.chunk_strategy,
+            batch=settings.embed_batch,
+            pace=ctx.get("embed_pace"),
+            document_id=document_id,
+        )
+
+    log.info(
+        "Document %s embeddings: %s vectors, %s tokens, %s batches",
+        document_id,
+        counts["embedded"],
+        counts["tokens"],
+        counts["batches"],
+    )
+
+
 async def process_ingest_item(ctx: dict, item_id: int, gateway) -> None:
-    """Download, parse, chunk, store, and extract metadata for one source."""
+    """Download, parse, chunk, embed, and extract metadata for one source."""
     async with AsyncSessionLocal() as session:
         item = await session.get(IngestItem, item_id)
 
@@ -102,6 +153,7 @@ async def process_ingest_item(ctx: dict, item_id: int, gateway) -> None:
 
         item.status = "processing"
         item.attempts = (item.attempts or 0) + 1
+        attempt_number = item.attempts
         item.error = ""
         await session.commit()
 
@@ -160,11 +212,12 @@ async def process_ingest_item(ctx: dict, item_id: int, gateway) -> None:
                 select(Document).where(Document.external_id == external_id)
             )
             document = result.scalar_one()
+            document_id = document.id
 
             repository = ChunkRepository(session)
 
-            if not await repository.exists(document.id, settings.chunk_strategy):
-                pages = await repository.pages(document.id)
+            if not await repository.exists(document_id, settings.chunk_strategy):
+                pages = await repository.pages(document_id)
 
                 pieces = chunk_pages(
                     pages,
@@ -183,8 +236,11 @@ async def process_ingest_item(ctx: dict, item_id: int, gateway) -> None:
                     "Created %s %s chunks for document %s",
                     count,
                     settings.chunk_strategy,
-                    document.id,
+                    document_id,
                 )
+
+        # Embed only this document's missing chunks.
+        await embed_document(ctx, document_id, settings)
 
         # Extract metadata.
         version = latest(PROMPTS_DIR, "extract")
@@ -257,20 +313,32 @@ async def process_ingest_item(ctx: dict, item_id: int, gateway) -> None:
 
         raise
 
+    except EmbeddingError as exc:
+        log.exception("Embedding failed for ingestion item %s", item_id)
+        await mark_item_failed(item_id, exc)
+
+        # Non-retryable HTTP errors indicate a bad key, model, or request.
+        if exc.status is not None and exc.status not in RETRYABLE:
+            log.error(
+                "Permanent embedding error for item %s: HTTP %s",
+                item_id,
+                exc.status,
+            )
+            return
+
+        # Retry temporary rate limits, server errors, and network failures.
+        delay = min(
+            RETRY_DELAY_SECONDS * attempt_number,
+            MAX_RETRY_DELAY_SECONDS,
+        )
+        raise Retry(defer=delay) from exc
+
     except Retry:
         raise
 
     except Exception as exc:
         log.exception("Ingestion item %s failed", item_id)
-
-        async with AsyncSessionLocal() as session:
-            item = await session.get(IngestItem, item_id)
-
-            if item is not None:
-                item.status = "failed"
-                item.error = str(exc)[:1000]
-                await session.commit()
-
+        await mark_item_failed(item_id, exc)
         raise Retry(defer=RETRY_DELAY_SECONDS) from exc
 
 
@@ -306,7 +374,9 @@ async def process_ingest_job(ctx: dict, job_id: str) -> None:
 
 
 async def startup(ctx: dict) -> None:
-    """Create shared downloader resources for this worker process."""
+    """Create shared downloader and embedding resources."""
+    settings = get_settings()
+
     headers = {"User-Agent": f"{USER_AGENT} ({CONTACT})"}
     timeout = httpx.Timeout(TIMEOUT)
     limits = httpx.Limits(
@@ -326,6 +396,21 @@ async def startup(ctx: dict) -> None:
     ctx["host_gate"] = HostGate(DELAY)
     ctx["manifest"] = Manifest(MANIFEST)
 
+    embedder = build_embedder(settings)
+    ctx["embedder"] = embedder
+    ctx["embed_pace"] = (
+        TokenPace(settings.embed_tpm) if embedder is not None and settings.embed_tpm > 0 else None
+    )
+
+    if embedder is not None:
+        log.info(
+            "Embedding enabled: model=%s dimensions=%s",
+            embedder.model,
+            embedder.dims,
+        )
+    else:
+        log.warning("Embedding disabled: no embedder is configured")
+
     log.info("GlucoLit ingestion worker started")
 
 
@@ -335,6 +420,12 @@ async def shutdown(ctx: dict) -> None:
 
     if client is not None:
         await client.aclose()
+
+    embedder = ctx.get("embedder")
+    close_embedder = getattr(embedder, "aclose", None)
+
+    if close_embedder is not None:
+        await close_embedder()
 
     await engine.dispose()
     log.info("GlucoLit ingestion worker stopped")
