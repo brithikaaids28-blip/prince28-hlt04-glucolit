@@ -626,20 +626,33 @@ Token limit: 400
 
 | Metric | Structure | Fixed |
 |---|---:|---:|
-| Documents | — | 491 |
-| Chunks | — | 14424 |
-| Parent chunks | — | 0 |
-| Total tokens | — | 5662942 |
-| Minimum tokens | — | 59 |
-| P10 tokens | — | 397 |
-| Median tokens | — | 399 |
-| P90 tokens | — | 399 |
-| Maximum tokens | — | 400 |
-| Tiny chunks (<20) | — | 0 |
-| Over limit | — | 0 |
-| Duplicate hashes | — | 0 |
+| Documents | 491 | 491 |
+| Chunks | 17,113 | 14,424 |
+| Parent chunks | 5,013 | 0 |
+| Total tokens | 4,830,158 | 5,662,942 |
+| Minimum tokens | 8 | 59 |
+| P10 tokens | 132 | 397 |
+| Median tokens | 305 | 399 |
+| P90 tokens | 388 | 399 |
+| Maximum tokens | 520 | 400 |
+| Tiny chunks (<20) | 9 | 0 |
+| Over limit | 317 | 0 |
+| Duplicate hashes | 21 | 0 |
 
 ### Token-size histograms
+
+**Structure**
+
+| Token range | Chunks |
+|---|---:|
+| 0-49 | 202 |
+| 50-99 | 841 |
+| 100-199 | 2,518 |
+| 200-299 | 4,710 |
+| 300-399 | 8,458 |
+| 400-599 | 384 |
+| 600-999 | 0 |
+| 1000+ | 0 |
 
 **Fixed**
 
@@ -656,6 +669,30 @@ Token limit: 400
 
 
 <!-- chunks:end -->
+
+### Chunk quality spot checks
+
+#### Structure strategy
+
+| ID | Page | Tokens | Makes sense? |
+|---:|---:|---:|---|
+| 8114 | 2 | 391 | Yes – coherent abstract content |
+| 19209 | 12 | 72 | Yes – clear discussion and limitation |
+| 19234 | 7 | 339 | Yes – preserves results section context |
+| 19794 | 12 | 383 | Yes – coherent evidence and exposure details |
+| 21583 | 36 | 245 | Yes – coherent biomarker discussion |
+
+#### Fixed strategy
+
+| ID | Page | Tokens | Makes sense? |
+|---:|---:|---:|---|
+| 29538 | 2 | 399 | Partial – starts mid-sentence |
+| 31298 | 12 | 293 | Partial – opening is a sentence fragment |
+| 34926 | 13 | 399 | Yes – study findings and adverse events are understandable |
+| 36165 | 37 | 399 | Yes – technical discussion is understandable |
+| 36311 | 2 | 399 | Partial – starts mid-sentence |
+
+**Observation:** Structure-aware chunks generally preserve section context better. Fixed-size chunks can split sentences at chunk boundaries.
 ## Day 11 — Chunking Strategy
 
 ### Work completed
