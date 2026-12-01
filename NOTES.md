@@ -586,7 +586,7 @@ I learned how to use versioned prompts, validate LLM-generated JSON using Pydant
 - Added a 60-second wait for HTTP 429 responses when no Retry-After value is provided by the LLM gateway.
 - Added rate limiting through `RateLimitedGateway`, configured using `ingest_rpm`.
 - Worker selects unfinished items, including items left in `processing`, so interrupted work can be attempted again.
-- Unit test for interrupted-item recovery: Passed.
+- Interrupted-item recovery test: Passed (all 11 worker unit tests passed).
 - Worker was stopped during container replacement and subsequently restarted successfully.
 - Live interruption during an actively processing item was not independently tested.
 
