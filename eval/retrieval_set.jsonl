@@ -1,0 +1,11 @@
+
+{"q": "What do recent open-access meta-analyses say about SGLT2 inhibitors and heart failure hospitalisation in type 2 diabetes?", "expect": [{"doc": "parsed:PMC12055074", "page": 7}]}
+{"q": "Which studies report diabetes prevalence among adults in Tamil Nadu?", "expect": [{"doc": "parsed:PMC11078398", "page": 11}]}
+{"q": "What HbA1c reduction do trials report for metformin monotherapy?", "expect": []}
+{"q": "For my thesis on South Indian adults with type 2 diabetes and fatty liver, summarise the evidence on lifestyle interventions from RCTs only, with sample sizes.", "expect": []}
+{"q": "Compare the evidence for DPP-4 inhibitors and sulfonylureas on hypoglycaemia risk.", "expect": [{"doc": "parsed:PMC4854021", "page": 13}]}
+{"q": "What will my thesis guide think of this topic?", "expect": []}
+{"q": "What are the major risk factors associated with type 2 diabetes among adults in South India?", "expect": [{"doc": "parsed:PMC11078398", "page": 8}]}
+{"q": "Which studies show the relationship between obesity and insulin resistance in type 2 diabetes?", "expect": [{"doc": "parsed:PMC13485558", "page": 2}]}
+{"q": "Compare the effects of aerobic exercise and resistance training on HbA1c levels in type 2 diabetes patients.", "expect": []}
+{"q": "What complications are commonly reported in patients with long-standing type 2 diabetes, and what evidence supports them?", "expect": [{"doc": "parsed:PMC12883125", "page": 6}]}
